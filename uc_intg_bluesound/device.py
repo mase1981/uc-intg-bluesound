@@ -58,6 +58,7 @@ class BluesoundDevice(PollingDevice):
         self._last_volume_update: tuple[int, float] | None = None
         self._volume_debounce_ms = 100
         self._volume_before_mute: int | None = None
+        self._connect_lock = asyncio.Lock()
 
     @property
     def identifier(self) -> str:
@@ -138,6 +139,10 @@ class BluesoundDevice(PollingDevice):
     @property
     def presets(self) -> list[dict[str, Any]]:
         return self._presets
+
+    async def connect(self) -> bool:
+        async with self._connect_lock:
+            return await super().connect()
 
     async def establish_connection(self) -> aiohttp.ClientSession:
         _LOG.info("[%s] Establishing connection", self.log_id)
@@ -347,36 +352,37 @@ class BluesoundDevice(PollingDevice):
             return []
 
     async def disconnect(self) -> None:
-        if self._volume_worker_task:
-            self._volume_worker_task.cancel()
-            try:
-                await self._volume_worker_task
-            except asyncio.CancelledError:
-                pass
-            self._volume_worker_task = None
+        async with self._connect_lock:
+            if self._volume_worker_task:
+                self._volume_worker_task.cancel()
+                try:
+                    await self._volume_worker_task
+                except asyncio.CancelledError:
+                    pass
+                self._volume_worker_task = None
 
-        if self._mute_worker_task:
-            self._mute_worker_task.cancel()
-            try:
-                await self._mute_worker_task
-            except asyncio.CancelledError:
-                pass
-            self._mute_worker_task = None
+            if self._mute_worker_task:
+                self._mute_worker_task.cancel()
+                try:
+                    await self._mute_worker_task
+                except asyncio.CancelledError:
+                    pass
+                self._mute_worker_task = None
 
-        self._volume_queue = asyncio.Queue()
-        self._mute_queue = asyncio.Queue()
-        self._target_volume = None
-        self._target_mute = None
-        self._last_volume_update = None
-        self._volume_before_mute = None
-        self._etag = None
+            self._volume_queue = asyncio.Queue()
+            self._mute_queue = asyncio.Queue()
+            self._target_volume = None
+            self._target_mute = None
+            self._last_volume_update = None
+            self._volume_before_mute = None
+            self._etag = None
 
-        if self._session:
-            await self._session.close()
-            self._session = None
-        self._raw_state = {}
-        self._state = "UNAVAILABLE"
-        await super().disconnect()
+            if self._session:
+                await self._session.close()
+                self._session = None
+            self._raw_state = {}
+            self._state = "UNAVAILABLE"
+            await super().disconnect()
 
     async def _volume_worker(self) -> None:
         while True:

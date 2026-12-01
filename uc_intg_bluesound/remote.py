@@ -7,6 +7,7 @@ Bluesound remote entity.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, TYPE_CHECKING
 
@@ -100,6 +101,9 @@ class BluesoundRemote(RemoteEntity):
             await self._device.stop()
             return StatusCodes.OK
 
+        if cmd_id == remote.Commands.SEND_CMD_SEQUENCE:
+            return await self._send_sequence(params or {})
+
         if cmd_id != remote.Commands.SEND_CMD:
             return StatusCodes.NOT_IMPLEMENTED
 
@@ -112,6 +116,25 @@ class BluesoundRemote(RemoteEntity):
         except Exception as err:
             _LOG.error("[%s] Remote command error: %s", self.id, err)
             return StatusCodes.SERVER_ERROR
+
+    async def _send_sequence(self, params: dict[str, Any]) -> StatusCodes:
+        sequence = params.get("sequence", [])
+        commands = sequence.split(",") if isinstance(sequence, str) else list(sequence or [])
+        delay = int(params.get("delay", 0) or 0) / 1000
+        for index, command in enumerate(commands):
+            command = str(command).strip()
+            if not command:
+                continue
+            try:
+                status = await self._dispatch(command)
+            except Exception as err:
+                _LOG.error("[%s] Remote command error: %s", self.id, err)
+                return StatusCodes.SERVER_ERROR
+            if status != StatusCodes.OK:
+                return status
+            if delay and index < len(commands) - 1:
+                await asyncio.sleep(delay)
+        return StatusCodes.OK
 
     async def _dispatch(self, command: str) -> StatusCodes:
         d = self._device
